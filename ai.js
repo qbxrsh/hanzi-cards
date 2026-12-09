@@ -15,15 +15,18 @@ const AI_ERRORS = {
   busy: 'DeepSeek перегружен, попробуй через минуту',
   bad_answer: 'нейросеть ответила непонятно, попробуй ещё раз',
   upstream: 'DeepSeek не ответил',
+  speech: 'сервис распознавания речи не ответил',
 };
 
+// body: an object (sent as JSON) or a Blob such as a voice recording (sent as is)
 async function ai(task, body) {
+  const raw = body instanceof Blob;
   let r;
   try {
     r = await fetch(`${AI_URL}/${task}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: { 'Content-Type': raw ? body.type || 'application/octet-stream' : 'application/json' },
+      body: raw ? body : JSON.stringify(body),
     });
   } catch {
     throw new Error(navigator.onLine === false ? 'нет сети' : 'сервер не ответил');

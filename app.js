@@ -38,6 +38,13 @@ function load() {
 function migrate() {
   if (!Array.isArray(db.topics)) db.topics = DEFAULT_TOPICS.slice();
   if (!Array.isArray(db.texts)) db.texts = [];
+  if (!Array.isArray(db.talks)) db.talks = [];
+  // the first version of the conversation page kept one dialog under its own key
+  try {
+    const old = JSON.parse(localStorage.getItem('hanzi-talk'));
+    if (Array.isArray(old) && old.length) db.talks.push({ id: uid(), created: Date.now(), updated: Date.now(), msgs: old });
+    localStorage.removeItem('hanzi-talk');
+  } catch {}
   for (const c of db.cards) {
     if (c.last === undefined) continue;
     // before the answer history existed only the last answer was kept;
@@ -369,9 +376,12 @@ window.addEventListener('hashchange', render);
 
 function render() {
   animToken++;
+  stopRecording(true); // leaving the conversation page must not leave the microphone on
   const [name, id] = location.hash.replace(/^#\/?/, '').split('/');
   if (name === 'deck' && deckById(id)) renderDeck(id);
   else if (name === 'study' && deckById(id)) renderStudy(id);
+  else if (name === 'talk' && id && talkById(id)) renderTalk(id);
+  else if (name === 'talk') renderTalkList();
   else renderHome();
   window.scrollTo(0, 0);
 }
@@ -389,6 +399,10 @@ function renderHome() {
   app.innerHTML = `
     <header class="top"><div class="top-in"><h1>Карточки<span class="cn">汉字</span></h1></div></header>
     <main class="wrap">
+      <a class="talk-entry" href="#/talk">
+        <span class="talk-entry-icon">🎙</span>
+        <span><b>Разговоры</b><br><span class="muted">поговори с ботом голосом, он исправит ошибки</span></span>
+      </a>
       <div class="decks">
         ${db.decks.map(d => {
           const cs = cardsOf(d.id), n = cs.length;
@@ -424,7 +438,7 @@ function renderHome() {
 async function exportData() {
   const json = JSON.stringify({
     app: 'hanzi-cards', version: 2, exported: new Date().toISOString(),
-    decks: db.decks, cards: db.cards, topics: db.topics, texts: db.texts,
+    decks: db.decks, cards: db.cards, topics: db.topics, texts: db.texts, talks: db.talks,
   }, null, 1);
   const name = `hanzi-cards-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([json], name, { type: 'application/json' });
@@ -453,12 +467,16 @@ async function importData(file) {
     db.decks.push(...newDecks);
     db.cards.push(...newCards);
     db.texts.push(...newTexts);
+    const talkIds = new Set(db.talks.map(t => t.id));
+    const newTalks = (Array.isArray(data.talks) ? data.talks : []).filter(t => t && t.id && Array.isArray(t.msgs) && !talkIds.has(t.id));
+    db.talks.push(...newTalks);
     addTopics(Array.isArray(data.topics) ? data.topics : []);
     migrate(); // cards from an older backup may still have the old fields
     save();
     render();
     toast(`Добавлено: ${newCards.length} ${plural(newCards.length, 'карточка', 'карточки', 'карточек')}`
-      + (newTexts.length ? `, ${newTexts.length} ${plural(newTexts.length, 'текст', 'текста', 'текстов')}` : ''));
+      + (newTexts.length ? `, ${newTexts.length} ${plural(newTexts.length, 'текст', 'текста', 'текстов')}` : '')
+      + (newTalks.length ? `, ${newTalks.length} ${plural(newTalks.length, 'разговор', 'разговора', 'разговоров')}` : ''));
   } catch (e) {
     toast('Не получилось прочитать файл: ' + e.message);
   }
@@ -551,7 +569,7 @@ function renderDeck(id) {
     ${picking ? `
     <div class="pickbar"><div class="pickbar-in">
       <div class="pickbar-top"><span id="pickCount"></span><button class="link" id="pickVisible" type="button">выбрать все видимые</button></div>
-      <div class="row"><button class="btn primary" id="pickStudy" type="button">Учить</button><button class="btn" id="pickText" type="button">✨ Составить текст</button></div>
+      <div class="row"><button class="btn primary" id="pickStudy" type="button">Учить</button><button class="btn" id="pickText" type="button">✨ Составить текст</button><button class="btn" id="pickTalk" type="button">🎙 Поговорить</button></div>
     </div></div>` : ''}`;
 
   $('#seg').onclick = e => {
@@ -573,7 +591,7 @@ function renderDeck(id) {
   const updatePickCount = () => {
     const n = v.sel.size;
     $('#pickCount').textContent = `Выбрано: ${n}`;
-    $('#pickStudy').disabled = $('#pickText').disabled = !n;
+    $('#pickStudy').disabled = $('#pickText').disabled = $('#pickTalk').disabled = !n;
   };
   app.querySelectorAll('.crow').forEach(row => row.onclick = () => {
     if (!v.sel) return openEditor(id, row.dataset.id);
@@ -594,6 +612,7 @@ function renderDeck(id) {
       const picked = () => cs.filter(c => v.sel.has(c.id));
       $('#pickStudy').onclick = () => { const ids = picked().map(c => c.id); v.sel = null; startStudy(id, ids); location.hash = '#/study/' + id; };
       $('#pickText').onclick = () => openTextMaker(id, picked());
+      $('#pickTalk').onclick = () => openTalkSetup(picked().map(c => c.hanzi));
     }
   }
 

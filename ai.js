@@ -32,7 +32,8 @@ async function ai(task, body) {
     throw new Error(navigator.onLine === false ? 'нет сети' : 'сервер не ответил');
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(AI_ERRORS[data.code] || `ошибка сервера ${r.status}`);
+  // too_long comes with its own reason ("слишком длинная реплика: … знаков, максимум …")
+  if (!r.ok) throw new Error((data.code === 'too_long' && data.error) || AI_ERRORS[data.code] || `ошибка сервера ${r.status}`);
   return data;
 }
 

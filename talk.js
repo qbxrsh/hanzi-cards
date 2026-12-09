@@ -5,15 +5,13 @@
 // cards, so they are saved on the phone and go into the backup file.
 // Loaded after ai.js and before app.js; uses their helpers only inside functions.
 
-const TALK_KEEP = 200;     // lines kept per dialog (the model gets only the last few anyway)
-const REC_MAX_MS = 45000;  // a single recording stops by itself after this
-const REC_MIN_MS = 600;    // shorter taps are ignored: Whisper invents text on near-silence
+const REC_MAX_MS = 120000; // a recording stops by itself after this, and says so
+const REC_MIN_MS = 600;    // shorter ones are not sent (Whisper invents text on near-silence), and she is told
 
 // The worker knows the same keys (SCENES, PARTNERS in hanzi-ai); unknown ones fall back there.
 const SCENES = { daily: 'Повседневный', study: 'Учёба', work: 'Работа', shop: 'Кафе и магазин' };
 const PARTNERS = { peer: 'С ровесником', adult: 'Со взрослым' };
 const PARTNER_NOTES = { peer: 'на «ты», просто и живо', adult: 'спокойнее, вежливее; ему лучше говорить «您»' };
-const MAX_PRACTICE = 15;
 
 // db.talks: [{ id, created, updated, setup: { scene, partner, words[] }, msgs }]
 // msgs: [{ who: 'bot', zh, ru, hint: {zh, ru} } | { who: 'me', zh, check?: {misheard, ok, corrected, explain} }]
@@ -29,14 +27,13 @@ const talkDate = t => new Date(t).toLocaleString('ru-RU', { day: 'numeric', mont
 // dialogs from before the settings existed count as everyday talk with a peer
 const setupOf = d => ({ scene: 'daily', partner: 'peer', words: [], ...d.setup });
 const setupLabel = d => { const s = setupOf(d); return `${SCENES[s.scene] || ''} · ${(PARTNERS[s.partner] || '').toLowerCase()}`; };
-// practice words she has already said in this dialog (same rule as the worker's)
+// practice words she has already said in this dialog; the worker gets this list as is
 const saidWords = d => {
   const said = d.msgs.filter(m => m.who === 'me').map(m => m.zh).join('');
   return new Set(setupOf(d).words.filter(w => said.includes(w)));
 };
 
 function saveTalk(d) {
-  d.msgs = d.msgs.slice(-TALK_KEEP);
   d.updated = Date.now();
   save();
 }
@@ -76,12 +73,12 @@ function renderTalkList() {
 function openTalkSetup(words = []) {
   const { body, close } = openSheet('Новый разговор');
   const s = { scene: prefs.talkScene in SCENES ? prefs.talkScene : 'daily', partner: prefs.talkPartner in PARTNERS ? prefs.talkPartner : 'peer' };
-  let list = [...new Set(words)].slice(0, MAX_PRACTICE);
+  let list = [...new Set(words)];
   const hanzi = cards => [...new Set(cards.map(c => c.hanzi))];
   const addWords = more => {
     const before = list.length;
-    list = [...new Set([...list, ...more])].slice(0, MAX_PRACTICE);
-    if (list.length === before) toast(list.length >= MAX_PRACTICE ? `Не больше ${MAX_PRACTICE} слов` : 'Эти слова уже есть');
+    list = [...new Set([...list, ...more])];
+    if (list.length === before) toast('Эти слова уже есть');
     draw();
   };
   const chips = (key, names, notes = {}) => Object.entries(names).map(([k, name]) =>
@@ -269,7 +266,7 @@ async function botTurn(d) {
     const res = await ai('chat', {
       history: d.msgs.map(m => ({ who: m.who, zh: m.zh })),
       known: knownWordsFor([]),
-      setup: setupOf(d),
+      setup: { ...setupOf(d), said: [...saidWords(d)] }, // counted over the whole dialog, not the lines sent
     });
     if (typeof res.reply?.zh !== 'string' || !res.reply.zh.trim()) throw new Error('нейросеть ответила пустым сообщением');
     if (last?.who === 'me' && res.check) {
@@ -323,13 +320,22 @@ async function startRecording(d) {
     clearTimeout(rec.limit);
     talk.rec = null;
     const blob = new Blob(chunks, { type: rec.mimeType || type || 'audio/mp4' });
-    if (rec.cancelled || Date.now() - started < REC_MIN_MS || !blob.size) return drawTalk();
+    if (rec.cancelled) return drawTalk(); // she left the dialog: dropping the recording is what she asked for
+    if (Date.now() - started < REC_MIN_MS) {
+      talkFailed(d, 'Запись слишком короткая: нажми 🎙, скажи фразу и только потом нажми ещё раз.', () => startRecording(d));
+      return drawTalk();
+    }
+    if (!blob.size) {
+      talkFailed(d, 'Микрофон ничего не записал.', () => startRecording(d));
+      return drawTalk();
+    }
+    if (rec.auto) toast(`Запись остановилась сама через ${REC_MAX_MS / 60000} мин. Отправляю то, что записалось.`);
     recognize(d, blob);
   };
   talk.rec = rec;
   talk.error = '';
   rec.start();
-  rec.limit = setTimeout(stopRecording, REC_MAX_MS);
+  rec.limit = setTimeout(() => { rec.auto = true; stopRecording(); }, REC_MAX_MS);
   drawTalk();
 }
 

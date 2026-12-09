@@ -108,7 +108,7 @@ async function tatoebaExamples(word, signal) {
 
 function exampleHtml(ex, word) {
   return `<div class="ex">
-    <div class="ex-zh" lang="zh">${markedHtml(ex.zh, [word], false)}
+    <div class="ex-zh" lang="zh"><span>${markedHtml(ex.zh, [word], false)}</span>
       <button class="ex-say" type="button" data-say="${esc(ex.zh)}" aria-label="Произнести">🔊</button></div>
     <div class="ex-py">${esc(sentencePinyin(ex.zh))}</div>
     <div class="ex-ru">${esc(ex.ru)}</div>
@@ -203,16 +203,6 @@ function mountWordInfo(box, get, store) {
   return { refresh };
 }
 
-// Word info as its own sheet (from the study card).
-function openWordInfo(card) {
-  const { ov, body } = openSheet(`<span lang="zh">${esc(card.hanzi)}</span>`);
-  body.innerHTML = `<div class="wi-head"><span class="wi-py">${esc(card.pinyin)}</span> ${esc(card.translation || card.en || '')}</div><div class="wi"></div>`;
-  mountWordInfo($('.wi', body),
-    () => ({ word: card.hanzi, translation: card.translation || card.en, context: card.context, examples: card.examples }),
-    patch => { Object.assign(card, patch); save(); });
-  return ov;
-}
-
 /* ---------- topics by AI ---------- */
 
 // Asks for topics of many words at once (in chunks the worker accepts) and returns
@@ -244,7 +234,7 @@ function openTextMaker(deckId, cards) {
   body.innerHTML = `
     <div class="lbl">Слова для текста · ${words.length}</div>
     <div class="chips tm-words" lang="zh">${words.map(w => `<span class="chip static">${esc(w)}</span>`).join('')}</div>
-    ${words.length > 25 ? '<p class="en-hint">Слов много — текст получится длинным, часть слов может не войти. Лучше 5–15 слов.</p>' : ''}
+    ${words.length > WORDS_PER_TEXT.short ? '<p class="en-hint">Слов много — получится несколько текстов, чтобы вошли все.</p>' : ''}
     <div class="lbl">Длина</div>
     <div class="seg" id="tmLen"><button data-v="short" class="on" type="button">Короткий</button><button data-v="medium" type="button">Средний</button></div>
     <div class="lbl">Тема <span class="lbl-note">необязательно</span></div>
@@ -267,28 +257,50 @@ function openTextMaker(deckId, cards) {
   return ov;
 }
 
-// Step 2: ask the worker and show the result in the text viewer.
+// A short text holds only about this many given words naturally; more get dropped by the model.
+const WORDS_PER_TEXT = { short: 8, medium: 14 };
+
+// Step 2: ask the worker and show the result in the text viewer. Many words are split into
+// several texts up front; words the model still left out (checked here, not trusted to it)
+// go into up to two extra texts. All parts are kept as one text with a title per part.
 async function generateText(deckId, words, opts) {
   const { body, close, setRight } = openSheet('Текст');
-  body.innerHTML = '<div class="tv-wait">✨ Пишу текст из твоих слов…<div class="muted">обычно 5–15 секунд</div></div>';
-  let res;
-  try {
-    res = await ai('text', { words, known: knownWordsFor(words), length: opts.length, topic: opts.topic });
-  } catch (err) {
-    body.innerHTML = `<div class="tv-wait">Не получилось: ${esc(err.message)}
+  const again = () => { close(); generateText(deckId, words, opts); };
+  const per = WORDS_PER_TEXT[opts.length] || WORDS_PER_TEXT.short;
+  const maxTries = Math.ceil(words.length / per) + 2;
+  const paragraphs = [], parts = [];
+  let left = words, error = '';
+  for (let tries = 0; left.length && tries < maxTries; tries++) {
+    // equal-sized groups: 10 words → 5 + 5, not 8 + 2
+    const batch = left.slice(0, Math.ceil(left.length / Math.ceil(left.length / per)));
+    body.innerHTML = `<div class="tv-wait">✨ ${parts.length ? `Пишу ещё текст: осталось слов ${left.length}` : 'Пишу текст из твоих слов'}…
+      <div class="muted">обычно 5–15 секунд на текст</div></div>`;
+    let res;
+    try {
+      res = await ai('text', { words: batch, known: knownWordsFor(words), length: opts.length, topic: opts.topic });
+    } catch (err) { error = err.message; break; }
+    const paras = (res.paragraphs || [])
+      .map(p => (Array.isArray(p) ? p : []).filter(s => s && typeof s.zh === 'string' && s.zh.trim()))
+      .filter(p => p.length);
+    if (paras.length) {
+      parts.push({ title: res.title || 'Текст', start: paragraphs.length });
+      paragraphs.push(...paras);
+    }
+    const full = paragraphs.flat().map(s => s.zh).join('');
+    left = words.filter(w => !full.includes(w));
+  }
+  if (!parts.length) {
+    body.innerHTML = `<div class="tv-wait">Не получилось: ${esc(error || 'нейросеть вернула пустой текст')}
       <button class="btn small ghost" type="button" id="tvRetry">↻ Попробовать ещё раз</button></div>`;
-    $('#tvRetry', body).onclick = () => { close(); generateText(deckId, words, opts); };
+    $('#tvRetry', body).onclick = again;
     return;
   }
-  const paragraphs = (res.paragraphs || [])
-    .map(p => (Array.isArray(p) ? p : []).filter(s => s && typeof s.zh === 'string' && s.zh.trim()))
-    .filter(p => p.length);
-  if (!paragraphs.length) {
-    body.innerHTML = '<div class="tv-wait">Нейросеть вернула пустой текст. Попробуй ещё раз.</div>';
-    return;
-  }
-  const text = { id: uid(), deckId, title: res.title || 'Текст', paragraphs, words, opts, created: Date.now() };
-  showText(body, text, { close, setRight, onRegenerate: () => { close(); generateText(deckId, words, opts); } });
+  if (error) toast('Не все тексты получились: ' + error);
+  const text = {
+    id: uid(), deckId, title: parts.map(p => p.title).join(' · '), paragraphs,
+    ...(parts.length > 1 && { parts }), words, opts, created: Date.now(),
+  };
+  showText(body, text, { close, setRight, onRegenerate: again });
 }
 
 function openTextViewer(text) {
@@ -302,6 +314,8 @@ function showText(body, text, { close, setRight, saved = false, onRegenerate = n
   const view = { py: !!prefs.textPy, tr: !!prefs.textTr };
   const full = text.paragraphs.flat().map(s => s.zh).join('');
   const missing = text.words.filter(w => !full.includes(w)); // checked here, not trusted to the model
+  const parts = text.parts || [{ title: text.title, start: 0 }];
+  const heads = new Map(parts.slice(1).map(p => [p.start, p.title])); // titles of the 2nd, 3rd… text
 
   const remove = () => {
     if (!confirm('Удалить этот текст?')) return;
@@ -318,7 +332,7 @@ function showText(body, text, { close, setRight, saved = false, onRegenerate = n
 
   function draw() {
     body.innerHTML = `
-      <h2 class="tv-title">${esc(text.title)}</h2>
+      <h2 class="tv-title">${esc(parts[0].title)}</h2>
       <div class="tv-bar">
         <button class="chip ${view.py ? 'on' : ''}" data-tog="py" type="button">Пиньинь</button>
         <button class="chip ${view.tr ? 'on' : ''}" data-tog="tr" type="button">Перевод</button>
@@ -327,6 +341,7 @@ function showText(body, text, { close, setRight, saved = false, onRegenerate = n
       ${missing.length ? `<p class="tv-missing">Не вошли слова: <span lang="zh">${esc(missing.join('、'))}</span>${onRegenerate ? ' <button class="link" type="button" data-regen>↻ переписать</button>' : ''}</p>` : ''}
       <div class="tv-text ${view.py ? 'show-py' : ''}" lang="zh">
         ${text.paragraphs.map((p, pi) => `
+          ${heads.has(pi) ? `<h2 class="tv-title tv-part" lang="ru">${esc(heads.get(pi))}</h2>` : ''}
           <p class="tv-p">${p.map((s, si) => `<span class="tv-s" data-p="${pi}" data-s="${si}">${markedHtml(s.zh, text.words, view.py)}</span>`).join('')}</p>
           ${view.tr ? `<p class="tv-tr" lang="ru">${esc(p.map(s => s.ru || '').join(' '))}</p>` : ''}
           <div class="tv-detail" data-detail="${pi}" hidden></div>`).join('')}

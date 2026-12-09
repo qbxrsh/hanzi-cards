@@ -347,8 +347,8 @@ a { color: inherit; text-decoration: none; }
 
 /* word info: AI explanation + examples */
 .wi { display: grid; gap: 14px; }
-.wi-head { font-size: 17px; margin-bottom: 12px; }
-.wi-py { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.b-ex { width: 100%; text-align: left; cursor: auto; margin-top: 4px; }
+.b-ex .ex, .b-ex .wi-card { background: var(--surface2); }
 .wi-card { background: var(--surface); border-radius: 16px; padding: 12px 14px; display: grid; gap: 6px; font-size: 15px; }
 .wi-sub { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
 .wi-list { margin: 0; padding-left: 18px; }
@@ -370,6 +370,7 @@ mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: in
 .tm-go { margin-top: 22px; }
 .tv-wait { text-align: center; padding: 40px 10px; display: grid; gap: 10px; justify-items: center; }
 .tv-title { margin: 4px 0 10px; font-size: 22px; }
+.tv-part { margin-top: 28px; }
 .tv-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .tv-missing { font-size: 14px; color: var(--accent); margin: 0 0 10px; }
 .tv-missing .link { font-size: 14px; padding: 0; }

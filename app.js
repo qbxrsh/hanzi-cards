@@ -1418,13 +1418,14 @@ function showCard() {
           <button class="icon" data-act="anim" aria-label="Показать порядок черт">▶</button>
           <button class="icon" data-act="speak" aria-label="Произнести">🔊</button>
           <button class="icon" data-act="practice" aria-label="Пропись">✍️</button>
-          <button class="icon" data-act="info" aria-label="Примеры и объяснение">📖</button>
           <button class="icon flag" data-act="hard" aria-label="Трудная карточка">⚑</button>
         </div>
         <div class="b-py">${esc(c.pinyin)}</div>
         <div class="b-tr">${esc(c.translation)}</div>
         ${c.en ? `<div class="b-en">${esc(c.en)}</div>` : ''}
         ${c.note ? `<div class="b-note">${esc(c.note)}</div>` : ''}
+        <button class="btn small ghost b-ex-btn" type="button" data-act="examples" aria-expanded="false"></button>
+        <div class="b-ex wi" hidden></div>
       </div>
     </div></div>
     <div class="answer">
@@ -1450,12 +1451,34 @@ function showCard() {
     $('.flag', card).setAttribute('aria-pressed', String(isHard(c)));
   };
   showHard();
+
+  // Examples unfold on the back side and stay open for the next cards (S.showEx) until closed.
+  // They are shown only while the card is flipped: open, they make the card taller, front included.
+  const exBox = $('.b-ex', card), exBtn = $('.b-ex-btn', card);
+  let exMounted = false;
+  const syncEx = () => {
+    const on = S.showEx && card.classList.contains('flipped');
+    exBox.hidden = !on;
+    exBtn.textContent = S.showEx ? '📖 Скрыть примеры ▴' : '📖 Примеры ▾';
+    exBtn.setAttribute('aria-expanded', String(!!S.showEx));
+    if (on && !exMounted) {
+      exMounted = true;
+      mountWordInfo(exBox,
+        () => ({ word: c.hanzi, translation: c.translation || c.en, context: c.context, examples: c.examples }),
+        patch => { Object.assign(c, patch); save(); });
+    }
+  };
+  syncEx();
+  // taps inside the examples never flip the card; a closest() check in card.onclick would miss
+  // buttons the examples block has already re-rendered (detached) by the time the click bubbles up
+  exBox.addEventListener('click', e => e.stopPropagation());
+
   card.onclick = e => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'anim') return animateAll(S.writers);
     if (act === 'speak') return speak(c.hanzi);
     if (act === 'practice') return openPractice(c.hanzi);
-    if (act === 'info') return openWordInfo(c);
+    if (act === 'examples') { S.showEx = !S.showEx; return syncEx(); }
     if (act === 'hard') {
       setHard(c, !isHard(c));
       save();
@@ -1463,6 +1486,7 @@ function showCard() {
       return toast(isHard(c) ? 'Отмечена трудной' : 'Метка «трудная» снята');
     }
     card.classList.toggle('flipped');
+    syncEx();
     if (card.classList.contains('flipped')) setTimeout(() => animateAll(S.writers), 350);
     else animToken++;
   };

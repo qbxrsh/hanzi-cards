@@ -74,6 +74,7 @@ function openTalkSetup(words = []) {
   const { body, close } = openSheet('Новый разговор');
   const s = { scene: prefs.talkScene in SCENES ? prefs.talkScene : 'daily', partner: prefs.talkPartner in PARTNERS ? prefs.talkPartner : 'peer' };
   let list = [...new Set(words)];
+  let q = '';
   const hanzi = cards => [...new Set(cards.map(c => c.hanzi))];
   const addWords = more => {
     const before = list.length;
@@ -94,19 +95,37 @@ function openTalkSetup(words = []) {
       <div class="lbl">Слова для практики <span class="lbl-note">необязательно</span></div>
       ${list.length
         ? `<div class="chips" lang="zh">${list.map(w => `<button class="chip" type="button" data-rm="${esc(w)}" aria-label="Убрать ${esc(w)}">${esc(w)} ✕</button>`).join('')}</div>`
-        : '<p class="en-hint">Бот будет подводить разговор так, чтобы тебе пришлось сказать эти слова. Выбери карточки в наборе и нажми «🎙 Поговорить» или добавь здесь:</p>'}
+        : '<p class="en-hint">Бот будет подводить разговор так, чтобы тебе пришлось сказать эти слова. Найди карточки здесь или выбери их в наборе и нажми «🎙 Поговорить».</p>'}
+      ${db.cards.length ? `<div class="search ts-search"><input id="tsQ" class="field" type="search" placeholder="Найти карточку: 字, pinyin или перевод" value="${esc(q)}" autocomplete="off"></div>
+      <div class="chips" id="tsFound" lang="zh"></div>` : ''}
       <div class="chips">
         ${hard.length ? `<button class="chip" type="button" id="tsHard">＋ трудные (${hard.length})</button>` : ''}
         ${db.cards.length ? '<button class="chip" type="button" id="tsRand">＋ 5 случайных</button>' : ''}
         ${list.length ? '<button class="chip" type="button" id="tsClear">очистить</button>' : ''}
       </div>
       <button class="btn primary wide tm-go" type="button" id="tsGo">🎙 Начать разговор</button>`;
+    const input = $('#tsQ', body);
+    if (input) input.oninput = () => { q = input.value; drawFound(); };
+    drawFound();
+  };
+  // search results are redrawn alone so the field keeps focus while typing
+  const drawFound = () => {
+    const box = $('#tsFound', body);
+    if (!box) return;
+    const found = q.trim() ? hanzi(db.cards.filter(c => cardMatches(c, q))).filter(w => !list.includes(w)) : [];
+    const tr = w => db.cards.find(c => c.hanzi === w).translation || '';
+    box.innerHTML = found.map(w => `<button class="chip" type="button" data-add="${esc(w)}">＋ ${esc(w)} <span class="muted" lang="ru">${esc(tr(w))}</span></button>`).join('')
+      + (found.length > 1 ? `<button class="chip" type="button" data-add-all>＋ все найденные (${found.length})</button>` : '')
+      + (q.trim() && !found.length ? '<p class="chips-hint">Ничего не нашлось среди карточек, которых ещё нет в списке</p>' : '');
   };
   body.onclick = e => {
     const set = e.target.closest('[data-set]');
     if (set) { s[set.dataset.set] = set.dataset.v; return draw(); }
     const rm = e.target.closest('[data-rm]');
     if (rm) { list = list.filter(w => w !== rm.dataset.rm); return draw(); }
+    const add = e.target.closest('[data-add]');
+    if (add) return addWords([add.dataset.add]);
+    if (e.target.closest('[data-add-all]')) return addWords(hanzi(db.cards.filter(c => cardMatches(c, q))));
     if (e.target.closest('#tsHard')) return addWords(shuffle(hanzi(db.cards.filter(isHard))));
     if (e.target.closest('#tsRand')) return addWords(shuffle(hanzi(db.cards).filter(w => !list.includes(w))).slice(0, 5));
     if (e.target.closest('#tsClear')) { list = []; return draw(); }
